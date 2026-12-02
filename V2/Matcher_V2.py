@@ -5,6 +5,11 @@ import pandas as pd
 import random
 from scipy.optimize import linear_sum_assignment
 
+def parse_semicolon_list(val):
+    if pd.isna(val):
+        return []
+    return [item.strip() for item in str(val).split(';') if item.strip() and item.strip().lower() != 'nan']
+
 class Matcher:
 
     def __init__(self, file_names, exchanger_data, exchanger_prefs, buddy_data, 
@@ -19,16 +24,16 @@ class Matcher:
 
         # Validation checks
         if len(self.matching_pts) < 3: raise Exception("Please fill up compulsory fields for Matching Points")
-        if len(self.file_names) < 3: raise Exception("Please fill up compulsory fields for File Names")
+        if len(self.file_names) < 4: raise Exception("Please fill up compulsory fields for File Names")
         if len(self.matching_prefs) < 2: raise Exception("Please fill up compulsory fields for Matching Preference")
         if len(self.exchanger_prefs) < 5: raise Exception("Please fill up compulsory fields for Exchanger Preference")
-        if len(self.buddy_prefs) < 5: raise Exception("Please fill up compulsory fields for Buddy Preference")
+        if len(self.buddy_prefs) < 6: raise Exception("Please fill up compulsory fields for Buddy Preference")
 
     class Exchanger:
         def __init__(self, info, gender, match_gender, faculty, match_faculty, 
                      interests, match_pts):
             self.info = info
-            self.gender = gender
+            self.gender = str(gender).strip() if not pd.isna(gender) else ""
             self.match_gender = match_gender
             self.faculty = faculty
             self.match_faculty = match_faculty
@@ -37,32 +42,38 @@ class Matcher:
 
         def pure_match_score(self, buddy):
             score = 0
+            same_gender = (self.gender.lower() == buddy.gender.lower()) and self.gender != ""
 
             # Gender Prefs - Highest Priority
             if self.match_gender and buddy.match_gender:
-                if self.gender == buddy.gender:
+                if same_gender:
                     score += self.match_pts[1] * 1.0
                 else:
                     score -= self.match_pts[1]
+
             elif self.match_gender and not buddy.match_gender:
-                if self.gender == buddy.gender:
+                if same_gender:
                     score += self.match_pts[1] * 0.8
                 else:
                     score -= self.match_pts[1]
+
             elif not self.match_gender and buddy.match_gender:
-                if self.gender == buddy.gender:
+                if same_gender:
                     score += self.match_pts[1] * 0.6
                 else:
                     score -= self.match_pts[1] * 0.5
             else:
-                if self.gender == buddy.gender:
+                if same_gender:
                     score += self.match_pts[2] / 2
                 else:
                     score += 0
 
             # Faculty Prefs 
             if self.match_faculty or buddy.match_faculty:
-                matched = any(fac in self.faculty for fac in buddy.faculty)
+                self_facs = {f.lower() for f in self.faculty}
+                buddy_facs = {f.lower() for f in buddy.faculty}
+
+                matched = bool(self_facs & buddy_facs)
                 if matched:
                     score += self.match_pts[0]
                 else:
@@ -71,8 +82,9 @@ class Matcher:
                 score += self.match_pts[0] / 5
 
             # Interests Prefs
-            for interest in self.interests:
-                if interest in buddy.interests:
+            buddy_interests = {x.lower() for x in buddy.interests}
+            for interest in set(x.lower() for x in self.interests):
+                if interest in buddy_interests:
                     score += self.match_pts[2]
 
             return score
@@ -81,17 +93,18 @@ class Matcher:
     class Buddy:
         def __init__(self, info, gender, match_gender, faculty, match_faculty, 
                      interests, preferred_capacity, matching_prefs):
+            
             self.info = info
             self.faculty = faculty
             self.match_faculty = match_faculty
-            self.gender = gender
+            self.gender = str(gender).strip() if not pd.isna(gender) else ""
             self.match_gender = match_gender
             self.interests = interests
             self.exchangers = []
 
             self.preferred_capacity_str = str(preferred_capacity).strip().lower()
             if self.preferred_capacity_str == "yes":
-                self.requested_capacity = 2
+                self.requested_capacity = 3
             else:
                 self.requested_capacity = 1
 
@@ -104,14 +117,14 @@ class Matcher:
                 return 1
             
             if self.roll <= self.odds:
-                return 2
+                return 3
             else:
                 return 1
         
         def add_exchanger(self, exchanger):
             self.exchangers.append(exchanger)
 
-def match(self):
+    def match(self):
         def load_data(filepath):
             # Check the file extension
             _, ext = os.path.splitext(filepath)
@@ -123,7 +136,6 @@ def match(self):
                 except UnicodeDecodeError:
                     return pd.read_csv(filepath, encoding='cp1252', encoding_errors='replace')
             elif ext in ['.xlsx', '.xls']:
-                # openpyxl handles the background decoding for Excel files
                 return pd.read_excel(filepath)
             else:
                 raise Exception(f"Unsupported file type: {ext}. Please use .csv or .xlsx")
@@ -151,22 +163,22 @@ def match(self):
         # Parse Exchangers
         for _, data in exchangers_data.iterrows():
             info = [data[col] for col in self.exchanger_data]
-            faculty = str(data[exchanger_faculty]).split(';')[:-1]
-            match_faculty = data[exchanger_match_faculty] == 'Yes'
+            faculty = parse_semicolon_list(data[exchanger_faculty])
+            match_faculty = str(data[exchanger_match_faculty]).strip().lower() == 'yes'
             gender = data[exchanger_gender]
-            match_gender = data[exchanger_match_gender] == 'Yes'
-            interests = str(data[exchanger_interests]).split(';')[:-1]
+            match_gender = str(data[exchanger_match_gender]).strip().lower() == 'yes'
+            interests = parse_semicolon_list(data[exchanger_interests])
 
             exchangers.append(self.Exchanger(info, gender, match_gender, faculty, match_faculty, interests, self.matching_pts))
 
         # Parse Buddies
         for _, data in buddies_data.iterrows():
             info = [data[col] for col in self.buddy_data]
-            faculty = str(data[buddy_faculty]).split(';')[:-1]
-            match_faculty = data[buddy_match_faculty] == 'Yes'
+            faculty = parse_semicolon_list(data[buddy_faculty])
+            match_faculty = str(data[buddy_match_faculty]).strip().lower() == 'yes'
             gender = data[buddy_gender]
-            match_gender = data[buddy_match_gender] == 'Yes'
-            interests = str(data[buddy_interests]).split(';')[:-1]
+            match_gender = str(data[buddy_match_gender]).strip().lower() == 'yes'
+            interests = parse_semicolon_list(data[buddy_interests])
             preferred_cap = data[buddy_capacity_pref]
 
             buddies.append(self.Buddy(info, gender, match_gender, faculty, match_faculty, interests, preferred_cap, self.matching_prefs))
@@ -235,7 +247,7 @@ def match(self):
             num_assigned = len(actual_exchangers)
 
             for slot_num in range(max_exchangers_per_buddy):
-                prefix = f"[EXCHANGER {slot_num + 1}] " 
+                prefix = f"[EXCHANGER {slot_num + 1}] "
                 if slot_num < len(buddy.exchangers) and buddy.exchangers[slot_num] is not None:
                     exchanger = buddy.exchangers[slot_num]
                     buddy_row.update({f"{prefix}{self.exchanger_data[i]}": exchanger.info[i] for i in range(len(self.exchanger_data))})
